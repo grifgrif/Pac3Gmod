@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Usage: test_vscene.py DIR   (DIR holds real *.vscene.dat and *.gma saved by the editor)
 
-Proves the writers on real files: scenes round trip exactly, and every single-bone static prop
+Proves the writers on real files: scenes and every mesh round trip exactly, and every single-bone static prop
 found in a pack is recompiled to identical .mdl/.vvd/.vtx bytes."""
 import glob, os, struct, sys
 import numpy as np
@@ -25,6 +25,8 @@ def cstr(d, o):
 for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.vscene.dat"))):
     raw = open(f, "rb").read()
     report("scene round trip " + os.path.basename(f), vscene.dumps(vscene.loads(raw)) == raw)
+    meshes = vscene.loads(raw).meshes
+    report(f"  {len(meshes)} meshes rebuilt", all(vscene.pack_mesh(vscene.unpack_mesh(m.blob)) == m.blob for m in meshes))
 
 for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.gma"))):
     files = gma.read(open(f, "rb").read())
@@ -38,6 +40,9 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.gma"))):
             print("SKIP more than one bone", p)
             continue
         i = lambda o: struct.unpack_from("<i", m, o)[0]
+        if i(4) != 48:
+            print("SKIP made by another version of the model compiler", p)
+            continue
         fl = lambda o, n: struct.unpack_from(f"<{n}f", m, o)
         chk = i(8)
         mine = srcmodel.mdl(chk, cstr(m, 12), fl(900, 3), fl(912, 3), i(1392), cstr(m, 1576 + i(1576)),

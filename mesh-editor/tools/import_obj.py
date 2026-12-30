@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Turn a Y-up OBJ into a content pack (.gma) and scenes (.vscene.dat) for the mesh editor.
 
-  python3 build.py teapot/teapot.obj --name teapot --width 32 --out teapot/
+  python import_obj.py ../examples/teapot/teapot.obj --name teapot --width 32 --out ../builds
 
 Needs: pip install numpy scipy pillow srctools
 """
-import argparse, hashlib, io, math, os, re, zlib
+import argparse, hashlib, math, os, re, zlib
 
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.spatial import ConvexHull
-from srctools.vtf import VTF, ImageFormats
 
-import gma, srcmodel, vscene
+import assets, gma, srcmodel, vscene
 from check_phy import check as check_phy
 
 
@@ -50,19 +49,7 @@ def texture():
             if (x + y) % 2:
                 d.rectangle((x * 64, y * 64, x * 64 + 63, y * 64 + 63), fill=(38, 112, 168))
     d.rectangle((0, 0, 511, 9), fill=(232, 142, 48))
-    vtf = VTF(512, 512, version=(7, 2), fmt=ImageFormats.DXT1)
-    vtf.get().copy_from(im.convert("RGBA").tobytes())
-    vtf.compute_mipmaps()
-    f = io.BytesIO()
-    vtf.save(f)
-    # srctools leaves DXT1 mips below 4x4 black and drops the 1x1 one. Mips are stored smallest
-    # first after the 80-byte header and 128-byte thumbnail: reuse the 4x4 block for both.
-    b = bytearray(f.getvalue())
-    if b[56] != 9 or len(b) != 174976:
-        raise SystemExit("srctools changed its VTF output; check the small mips by hand")
-    b[56] = 10
-    b[208:216] = b[216:224] * 2
-    return bytes(b)
+    return im
 
 
 def hull_of(pos, directions=160, weld=0.012, flat=0.012):
@@ -100,6 +87,7 @@ def main():
     ap.add_argument("--width", type=float, default=32.0, help="longest horizontal side, in Source units")
     ap.add_argument("--mass", type=float, default=5)
     ap.add_argument("--surfaceprop", default="metal")
+    ap.add_argument("--texture", help="PNG or JPG for the model; a test checker if left out")
     ap.add_argument("--settings-from", help="copy the lighting/spawn settings of this .vscene.dat")
     ap.add_argument("--out", required=True)
     o = ap.parse_args()
@@ -133,7 +121,7 @@ def main():
         # Source wants clockwise triangles, OBJ is counter-clockwise
         base + ".dx90.vtx": srcmodel.vtx(chk, np.arange(len(pos)), tris[:, ::-1].ravel()),
         base + ".phy": srcmodel.phy(chk, *hull_of(pos), name, o.mass, o.surfaceprop),
-        f"materials/{tex}.vtf": texture(),
+        f"materials/{tex}.vtf": assets.make_vtf(Image.open(o.texture) if o.texture else texture()),
         f"materials/{tex}.vmt": (f'"VertexLitGeneric"\n{{\n\t"$basetexture" "{tex}"\n\t"$model" 1\n'
                                  '\t"$phong" "1"\n\t"$phongexponent" "30"\n\t"$phongboost" "1"\n'
                                  '\t"$phongfresnelranges" "[0.2 0.6 1]"\n}\n').encode(),
@@ -155,7 +143,10 @@ def main():
         light = hashlib.sha256(vscene.compact(ents)).hexdigest()
         save(sname + ".vscene.dat", vscene.dumps(vscene.Scene(
             sname, vscene.content_block(files), light_hash=light, camera=cam, settings=settings, entities=vscene.compact(ents))))
-    P = lambda *a, **k: vscene.prop(base + ".mdl", mins, maxs, *a, **k)
+
+    def P(pos, angles=(0, 0, 0), targetname=None):
+        return {"Angles": list(angles), "st_model": base + ".mdl", "Mins": mins, "Maxs": maxs, "key": "prop",
+                "Pos": list(pos), "st_targetname": targetname}
     w = o.width
     scene(name, {"100001": P((0, 0, 0), targetname=name)}, (-1.6 * w, -1.6 * w, 1.4 * w), (0, 0, maxs[2] / 2))
     scene(name + "-tools", {
